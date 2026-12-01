@@ -308,7 +308,7 @@ Settings ثم Secrets and variables ثم Actions ثم New repository secret:
 
 ### د. صلاحيات الـ workflow
 
-Settings ثم Actions ثم General ثم Workflow permissions: خليها Read and write permissions (عشان الـ workflow يرفع الـ images).
+Settings ثم Actions ثم General ثم Workflow permissions: خليها Read and write permissions (عشان الـ workflow يرفع الـ images). الـ build job بيطلب `packages: write` في `.github/workflows/ci-cd.yml`. لو GHCR رجّع `permission_denied: write_package` مع إن الصلاحية دي موجودة، افتح إعدادات الـ package في GitHub Packages، ثم Manage Actions access، واسمح للـ repository ده بالوصول (أو اربط الـ package بالـ repository). صلاحية الـ workflow وحدها لا تكفي لو الـ package موجودة ومش مديّة الـ repository حق الكتابة.
 
 ### هـ. شغّل
 
@@ -632,7 +632,7 @@ terraform destroy       # اكتب yes، بيمسح كل حاجة (السيرف�
 
 | المشكلة | الحل |
 |---|---|
-| Actions: الـ push لـ GHCR رجّع denied | Settings ثم Actions ثم General ثم Workflow permissions: Read and write. وتأكد إن الـ repo owner اسمه بحروف صغيرة في الـ image (الـ workflow بيعمل ده) |
+| Actions: الـ push لـ GHCR رجّع `permission_denied: write_package` | تأكد من Workflow permissions: Read and write، ومن إن build job عنده `packages: write`. بعد كده من إعدادات الـ package في GitHub Packages، Manage Actions access، اسمح للـ repository بالوصول أو اربط الـ package بالـ repository |
 | Actions: الـ test بتاع service فشل | افتح الـ log بتاعه. غالبًا الـ database لسه مبدأتش (الـ health check بيستناها) أو اختبار فشل فعلًا |
 | Actions: الـ deploy job واقف على Waiting for a runner | الـ runner مش شغال. شوف Settings ثم Actions ثم Runners (لازم Idle). على السيرفر: sudo systemctl status actions.runner.* |
 | Actions: secrets.SHOPORA_SECRETS_ENV فاضي | الـ secret اسمه غلط، أو اتعمل في Environment مش Repository |
