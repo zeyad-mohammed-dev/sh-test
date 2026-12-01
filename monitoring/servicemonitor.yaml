@@ -1,0 +1,20 @@
+# A ServiceMonitor tells Prometheus: "scrape /metrics of every Service that has the label metrics=true".
+# Our Node.js services (gateway, auth, catalog, search, orders, payment) all expose /metrics on the port named "http".
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: shopora-services
+  namespace: monitoring
+  labels:
+    app: shopora
+spec:
+  namespaceSelector:
+    matchNames:
+      - shopora
+  selector:
+    matchLabels:
+      metrics: "true"
+  endpoints:
+    - port: http          # the NAME of the port in the Service
+      path: /metrics
+      interval: 15s

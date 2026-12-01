@@ -1,0 +1,131 @@
+# authservice: accounts, login and OTP emails
+# One file = the Deployment (the pods), the Service (the address) and, when needed, the HPA (auto-scaling).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authservice
+  namespace: shopora
+  labels:
+    app: authservice
+    part-of: shopora
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5          # how many old versions are kept, so "rollout undo" works
+  selector:
+    matchLabels:
+      app: authservice
+  strategy:
+    type: RollingUpdate            # replace the pods one by one
+    rollingUpdate:
+      maxSurge: 1                  # start 1 new pod first ...
+      maxUnavailable: 0            # ... and never stop an old pod before the new one is ready
+  template:
+    metadata:
+      labels:
+        app: authservice
+        part-of: shopora
+    spec:
+      enableServiceLinks: false    # do not inject env vars for every other service
+      imagePullSecrets:
+        - name: ghcr-pull          # the login for GHCR (made by scripts/deploy.sh). Not needed if the images are public
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: authservice
+          image: ${REGISTRY}/shopora-authservice:${IMAGE_TAG}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: shopora-config
+          env:
+            - name: PORT
+              value: "8080"
+            - name: DB_URI
+              value: "mongodb://mongo:27017/shopora-auth"
+            - name: ADMIN_NAME
+              value: "Admin"
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: JWT_SECRET
+            - name: ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: ADMIN_EMAIL
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: ADMIN_PASSWORD
+            - name: SMTP_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: SMTP_HOST
+                  optional: true
+            - name: SMTP_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: SMTP_PORT
+                  optional: true
+            - name: SMTP_USER
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: SMTP_USER
+                  optional: true
+            - name: SMTP_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: SMTP_PASS
+                  optional: true
+            - name: MAIL_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: MAIL_FROM
+                  optional: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: authservice
+  namespace: shopora
+  labels:
+    app: authservice
+    part-of: shopora
+    metrics: "true"
+spec:
+  selector:
+    app: authservice
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

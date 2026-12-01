@@ -1,0 +1,13 @@
+---
+# Password of the Grafana "admin" user. Better to give it when you run the playbook:
+#   GRAFANA_ADMIN_PASSWORD='something-strong' ansible-playbook site.yml
+grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') | default('change-me-grafana', true) }}"
+
+# where the GitHub Actions runner is installed on the Kubernetes server
+runner_dir: /opt/actions-runner
+
+# where the monitoring files are copied on the Kubernetes server
+monitoring_dir: /opt/shopora/monitoring
+
+# where the kubeconfig files are saved on YOUR computer (ansible/out/)
+local_out_dir: "{{ playbook_dir }}/out"

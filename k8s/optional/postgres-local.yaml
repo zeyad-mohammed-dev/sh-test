@@ -1,0 +1,86 @@
+# OPTIONAL. Only for a cluster on your own computer (minikube, kind) where there is no AWS RDS.
+# It runs PostgreSQL inside the cluster, so the orders service works without AWS.
+#
+# How to use it:
+#   1) kubectl apply -f k8s/optional/postgres-local.yaml
+#   2) in secrets.env write:  DATABASE_URL=postgresql://shopora:shopora@postgres:5432/orders
+#   3) in k8s/01-config.yaml change  DATABASE_SSL: "false"
+# On AWS do NOT use this file, the database is RDS.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: shopora
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: shopora
+  labels:
+    app: postgres
+    part-of: shopora
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+        part-of: shopora
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              value: shopora
+            - name: POSTGRES_PASSWORD
+              value: shopora
+            - name: POSTGRES_DB
+              value: orders
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "shopora", "-d", "orders"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: shopora
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432

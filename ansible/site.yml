@@ -1,0 +1,14 @@
+---
+# Run everything:   ansible-playbook site.yml
+# Or one part:      ansible-playbook site.yml --tags k3s
+- name: 1. Basic setup (tools)
+  ansible.builtin.import_playbook: 01-common.yml
+
+- name: 2. Kubernetes (k3s) and Helm
+  ansible.builtin.import_playbook: 02-k3s.yml
+
+- name: 3. Monitoring (Prometheus and Grafana)
+  ansible.builtin.import_playbook: 03-monitoring.yml
+
+- name: 4. GitHub Actions runner (the deploy job runs on it)
+  ansible.builtin.import_playbook: 04-github-runner.yml

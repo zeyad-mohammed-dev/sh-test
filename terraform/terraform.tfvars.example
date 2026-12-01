@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars and fill it. Do not put terraform.tfvars in Git.
+
+region = "eu-central-1"
+
+# your public IP: open https://checkip.amazonaws.com and add /32
+my_ip_cidr = "197.0.0.1/32"
+
+# password of the database (no @ / " or spaces)
+db_password = "change-this-db-password"
+
+# ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
+# ssh_private_key_path = "~/.ssh/id_ed25519"

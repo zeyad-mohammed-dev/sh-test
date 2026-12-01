@@ -1,0 +1,115 @@
+# gateway: the REST api used by the website
+# One file = the Deployment (the pods), the Service (the address) and, when needed, the HPA (auto-scaling).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: shopora
+  labels:
+    app: gateway
+    part-of: shopora
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5          # how many old versions are kept, so "rollout undo" works
+  selector:
+    matchLabels:
+      app: gateway
+  strategy:
+    type: RollingUpdate            # replace the pods one by one
+    rollingUpdate:
+      maxSurge: 1                  # start 1 new pod first ...
+      maxUnavailable: 0            # ... and never stop an old pod before the new one is ready
+  template:
+    metadata:
+      labels:
+        app: gateway
+        part-of: shopora
+    spec:
+      enableServiceLinks: false    # do not inject env vars for every other service
+      imagePullSecrets:
+        - name: ghcr-pull          # the login for GHCR (made by scripts/deploy.sh). Not needed if the images are public
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: gateway
+          image: ${REGISTRY}/shopora-gateway:${IMAGE_TAG}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: shopora-config
+          env:
+            - name: PORT
+              value: "8080"
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: JWT_SECRET
+            - name: INTERNAL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shopora-secrets
+                  key: INTERNAL_API_KEY
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: shopora
+  labels:
+    app: gateway
+    part-of: shopora
+    metrics: "true"
+spec:
+  selector:
+    app: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gateway
+  namespace: shopora
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gateway
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60   # add pods when the average CPU is above 60% of the "requests" value
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60  # wait 1 minute before removing pods (default is 5 minutes)

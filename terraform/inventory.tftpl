@@ -1,0 +1,8 @@
+# Written by Terraform (terraform/outputs.tf). Ansible reads it. Do not edit by hand.
+[k8s]
+k8s-server ansible_host=${k8s_public_ip} k8s_public_ip=${k8s_public_ip} k8s_private_ip=${k8s_private_ip}
+
+[all:vars]
+ansible_user=ubuntu
+ansible_ssh_private_key_file=${private_key_path}
+ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'

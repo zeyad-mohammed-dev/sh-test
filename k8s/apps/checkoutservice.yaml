@@ -1,0 +1,78 @@
+# checkoutservice: places the order (Go)
+# One file = the Deployment (the pods), the Service (the address) and, when needed, the HPA (auto-scaling).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkoutservice
+  namespace: shopora
+  labels:
+    app: checkoutservice
+    part-of: shopora
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5          # how many old versions are kept, so "rollout undo" works
+  selector:
+    matchLabels:
+      app: checkoutservice
+  strategy:
+    type: RollingUpdate            # replace the pods one by one
+    rollingUpdate:
+      maxSurge: 1                  # start 1 new pod first ...
+      maxUnavailable: 0            # ... and never stop an old pod before the new one is ready
+  template:
+    metadata:
+      labels:
+        app: checkoutservice
+        part-of: shopora
+    spec:
+      enableServiceLinks: false    # do not inject env vars for every other service
+      imagePullSecrets:
+        - name: ghcr-pull          # the login for GHCR (made by scripts/deploy.sh). Not needed if the images are public
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: checkoutservice
+          image: ${REGISTRY}/shopora-checkoutservice:${IMAGE_TAG}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: grpc
+              containerPort: 5050
+          envFrom:
+            - configMapRef:
+                name: shopora-config
+          env:
+            - name: PORT
+              value: "5050"
+          readinessProbe:
+            tcpSocket:
+              port: 5050
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 5050
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkoutservice
+  namespace: shopora
+  labels:
+    app: checkoutservice
+    part-of: shopora
+spec:
+  selector:
+    app: checkoutservice
+  ports:
+    - name: grpc
+      port: 5050
+      targetPort: grpc

@@ -1,0 +1,69 @@
+---
+# k3s = a small, real Kubernetes in one program. It has metrics-server (needed by the HPA)
+# and a local disk provisioner (needed by the MongoDB and Redis volumes).
+- name: Install Kubernetes (k3s) and Helm
+  hosts: k8s
+  become: true
+  tags: [k3s]
+  tasks:
+    - name: Install k3s
+      # --disable traefik/servicelb: we do not need them (the load balancer is the AWS ALB and the website uses a NodePort)
+      # --tls-san: the addresses that kubectl may use to talk to the cluster (needed for the certificate)
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -sfL https://get.k3s.io | sh -
+      args:
+        executable: /bin/bash
+        creates: /usr/local/bin/k3s
+      environment:
+        INSTALL_K3S_EXEC: >-
+          server
+          --write-kubeconfig-mode 644
+          --disable traefik
+          --disable servicelb
+          --tls-san {{ k8s_public_ip }}
+          --tls-san {{ k8s_private_ip }}
+
+    - name: Wait until the Kubernetes node is Ready
+      ansible.builtin.command: k3s kubectl get nodes
+      register: nodes
+      until: "' Ready' in nodes.stdout"
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Install Helm
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      args:
+        executable: /bin/bash
+        creates: /usr/local/bin/helm
+
+    - name: Download the kubeconfig file to my computer
+      ansible.builtin.fetch:
+        src: /etc/rancher/k3s/k3s.yaml
+        dest: "{{ local_out_dir }}/k3s-original.yaml"
+        flat: true
+
+- name: Make the kubeconfig file for my computer
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [k3s]
+  vars:
+    k8s_host: "{{ groups['k8s'][0] }}"
+  tasks:
+    # The GitHub runner is on the same server, so it uses /etc/rancher/k3s/k3s.yaml directly.
+    # This file is only for YOUR kubectl.
+    - name: Kubeconfig for my own kubectl (public address)
+      ansible.builtin.copy:
+        src: "{{ local_out_dir }}/k3s-original.yaml"
+        dest: "{{ local_out_dir }}/kubeconfig-public.yaml"
+        mode: "0600"
+
+    - name: Point it to the public address
+      ansible.builtin.replace:
+        path: "{{ local_out_dir }}/kubeconfig-public.yaml"
+        regexp: "https://127.0.0.1:6443"
+        replace: "https://{{ hostvars[k8s_host].k8s_public_ip }}:6443"

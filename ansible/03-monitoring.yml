@@ -1,0 +1,41 @@
+---
+# Prometheus + Grafana, installed with Helm, plus our own files (what to scrape, alerts, dashboard).
+- name: Install monitoring
+  hosts: k8s
+  become: true
+  tags: [monitoring]
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  tasks:
+    - name: Copy the monitoring files to the server
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../monitoring/"
+        dest: "{{ monitoring_dir }}/"
+        mode: "0644"
+
+    - name: Add the Prometheus Helm repository
+      ansible.builtin.command: helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+      changed_when: false
+
+    - name: Update the Helm repositories
+      ansible.builtin.command: helm repo update
+      changed_when: false
+
+    - name: Install kube-prometheus-stack (Prometheus, Grafana, kube-state-metrics)
+      # --wait: the task ends when everything is running (the first time it takes a few minutes)
+      ansible.builtin.command: >-
+        helm upgrade --install monitoring prometheus-community/kube-prometheus-stack
+        --namespace monitoring --create-namespace
+        --values {{ monitoring_dir }}/values.yaml
+        --set grafana.adminPassword={{ grafana_admin_password }}
+        --wait --timeout 10m
+      no_log: true # the command contains the Grafana password
+      changed_when: true
+
+    - name: Apply our ServiceMonitor, alerts and dashboard
+      ansible.builtin.command: kubectl apply -f {{ monitoring_dir }}/{{ item }}
+      loop:
+        - servicemonitor.yaml
+        - alerts.yaml
+        - dashboard.yaml
+      changed_when: true

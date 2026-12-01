@@ -1,0 +1,4 @@
+# Settings for "actionlint" (a checker for workflow files). It does not know our own runner label.
+self-hosted-runner:
+  labels:
+    - shopora-k8s

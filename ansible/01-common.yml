@@ -1,0 +1,20 @@
+---
+# What the server needs before everything else: some tools.
+# (We do not install Docker here: the images are built by GitHub Actions, and Kubernetes (k3s) has its own container engine.)
+- name: Basic setup on all servers
+  hosts: all
+  become: true
+  tags: [common]
+  tasks:
+    - name: Install the basic tools
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - git
+          - unzip
+          - jq
+          - gettext-base # it gives the "envsubst" command used by scripts/deploy.sh
+        state: present
+        update_cache: true
+        cache_valid_time: 3600

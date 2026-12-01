@@ -1,0 +1,255 @@
+# CI/CD of Shopora with GitHub Actions
+#
+#   pull request  ->  test + check files + build images (nothing is pushed or deployed)
+#   push to main  ->  test + check files + build images + push to GHCR + deploy to Kubernetes + smoke test
+#                                                                           \-- if the deploy fails: automatic rollback
+#   manual run    ->  "Run workflow" with deploy_tag = an old version: deploys it again (manual rollback)
+#
+# Secrets to create in GitHub (Settings -> Secrets and variables -> Actions): see DEVOPS_GUIDE.md
+#   SHOPORA_SECRETS_ENV   the content of k8s/secrets.env (passwords, database url, ...)
+#   GHCR_PULL_USER        your GitHub user name        } lets the cluster pull the images
+#   GHCR_PULL_TOKEN       a token with read:packages   } from GHCR (they are private by default)
+
+name: CI/CD - Test, Build, Push and Deploy Shopora
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      deploy_tag:
+        description: "Leave empty for a normal run. Write an OLD version (a commit SHA) to deploy it again. Tests and builds are skipped."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  # ------------------------------------------------------------------ 1. tests
+  test:
+    name: Test ${{ matrix.service }}
+    if: ${{ github.event.inputs.deploy_tag == '' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - authservice
+          - productcatalogservice
+          - searchservice
+          - ordersservice
+          - paymentservice
+          - gateway
+
+    # the tests need real databases. GitHub starts them next to the job.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shopora
+          POSTGRES_PASSWORD: shopora
+          POSTGRES_DB: orders_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shopora -d orders_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: src/${{ matrix.service }}/package-lock.json
+
+      - name: Install dependencies
+        working-directory: src/${{ matrix.service }}
+        run: npm ci
+
+      # the tests use these addresses by default, they are written here to make it visible
+      - name: Run tests
+        working-directory: src/${{ matrix.service }}
+        env:
+          TEST_DB_URI: mongodb://127.0.0.1:27017/${{ matrix.service }}_test
+          TEST_REDIS_URL: redis://127.0.0.1:6379
+          TEST_DATABASE_URL: postgresql://shopora:shopora@127.0.0.1:5432/orders_test
+        run: npm test
+
+  # ------------------------------------------------------------------ 2. check the files
+  validate:
+    name: Check Compose, Kubernetes files and scripts
+    if: ${{ github.event.inputs.deploy_tag == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config -q
+
+      - name: Validate Kubernetes manifests
+        run: |
+          # envsubst puts a fake registry and tag, then kubeconform checks every resource
+          # shellcheck disable=SC2016
+          for file in k8s/00-namespace.yaml k8s/01-config.yaml k8s/10-databases.yaml k8s/apps/*.yaml; do
+            REGISTRY=ghcr.io/example IMAGE_TAG=test envsubst '${REGISTRY} ${IMAGE_TAG}' < "$file"
+            echo "---"
+          done > /tmp/all.yaml
+          docker run --rm -v /tmp/all.yaml:/all.yaml:ro ghcr.io/yannh/kubeconform:latest \
+            -strict -summary -kubernetes-version 1.31.0 /all.yaml
+
+      - name: Check the shell scripts
+        run: shellcheck scripts/*.sh
+
+  # ------------------------------------------------------------------ 3. build (and push) the 13 images
+  build:
+    name: Build ${{ matrix.service }}
+    needs: [test, validate]
+    if: ${{ github.event.inputs.deploy_tag == '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # needed to push to GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - authservice
+          - productcatalogservice
+          - searchservice
+          - ordersservice
+          - paymentservice
+          - gateway
+          - cartservice
+          - checkoutservice
+          - shippingservice
+          - emailservice
+          - currencyservice
+          - recommendationservice
+          - frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Image owner in lowercase (GHCR needs it)
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ github.event_name == 'push' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every image gets 2 tags:
+      #   the commit SHA  -> a version that never changes. Kubernetes uses it, so every deploy and rollback is exact
+      #   latest          -> only for humans who want "the newest"
+      # On a pull request the image is built (to catch errors) but not pushed.
+      - name: Build and push the image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./src/${{ matrix.service }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ env.OWNER }}/shopora-${{ matrix.service }}:${{ github.sha }}
+            ghcr.io/${{ env.OWNER }}/shopora-${{ matrix.service }}:latest
+          # this label links the package to the repository (GHCR needs it to accept the push from the workflow)
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # ------------------------------------------------------------------ 4. deploy to Kubernetes
+  # This job runs on the "self-hosted runner": a small program that Ansible installs on the Kubernetes server.
+  # It talks to GitHub (outbound only), so no port of the cluster has to be open to the internet.
+  deploy:
+    name: Deploy to Kubernetes
+    needs: [build]
+    # runs after a successful build, or when the build was skipped on purpose (manual rollback)
+    if: ${{ !cancelled() && !failure() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: [self-hosted, shopora-k8s]
+    concurrency:
+      group: shopora-deploy # one deploy at a time
+      cancel-in-progress: false
+    env:
+      IMAGE_TAG: ${{ github.event.inputs.deploy_tag != '' && github.event.inputs.deploy_tag || github.sha }}
+      KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Registry address
+        run: echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - name: Prepare the secrets file
+        env:
+          SECRETS_ENV: ${{ secrets.SHOPORA_SECRETS_ENV }}
+        run: |
+          umask 077
+          printf '%s\n' "$SECRETS_ENV" > "$RUNNER_TEMP/secrets.env"
+
+      # deploy.sh applies the files and waits until every service is ready. If one is not, it fails.
+      - name: Deploy
+        id: deploy
+        env:
+          SECRETS_FILE: ${{ runner.temp }}/secrets.env
+          GHCR_USER: ${{ secrets.GHCR_PULL_USER }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: ./scripts/deploy.sh
+
+      - name: Smoke test
+        id: smoke
+        run: ./scripts/smoke-test.sh http://127.0.0.1:30080
+
+      # the deploy or the smoke test failed: go back to the previous version of the services that are not ready
+      - name: Rollback
+        if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure') }}
+        run: ./scripts/rollback.sh
+
+      - name: Remove the secrets file
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/secrets.env"
+
+      - name: Summary
+        if: ${{ success() }}
+        run: echo "Version ${IMAGE_TAG} is live." >> "$GITHUB_STEP_SUMMARY"

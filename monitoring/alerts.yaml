@@ -1,0 +1,58 @@
+# Alert rules. Prometheus checks them all the time. A firing alert shows in Prometheus and Grafana
+# (Prometheus -> Alerts). There is no email, to keep the setup simple.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shopora-alerts
+  namespace: monitoring
+  labels:
+    app: shopora
+spec:
+  groups:
+    - name: shopora
+      rules:
+        - alert: ServiceDown
+          expr: up{namespace="shopora"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.service }} is down"
+            description: "Prometheus can not read /metrics of {{ $labels.pod }} for 1 minute."
+
+        - alert: HighErrorRate
+          expr: |
+            100 * sum by (service) (rate(http_request_duration_seconds_count{namespace="shopora", status_code=~"5.."}[5m]))
+              / sum by (service) (rate(http_request_duration_seconds_count{namespace="shopora"}[5m])) > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.service }}: more than 5% of the requests fail"
+
+        - alert: SlowResponses
+          expr: |
+            histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket{namespace="shopora"}[5m]))) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.service }}: the slowest 5% of requests take more than 1 second"
+
+        - alert: PodRestartingOften
+          expr: increase(kube_pod_container_status_restarts_total{namespace="shopora"}[15m]) > 3
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.pod }} restarted more than 3 times in 15 minutes"
+
+        - alert: AutoscalerAtMaximum
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="shopora"}
+              >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="shopora"}
+          for: 10m
+          labels:
+            severity: info
+          annotations:
+            summary: "{{ $labels.horizontalpodautoscaler }} is using the maximum number of pods"

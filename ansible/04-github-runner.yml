@@ -1,0 +1,89 @@
+---
+# The GitHub Actions "self-hosted runner", installed on the Kubernetes server.
+# It runs ONLY the deploy job of .github/workflows/ci-cd.yml (runs-on: [self-hosted, shopora-k8s]).
+# The runner connects to GitHub (outbound), so no port of the cluster has to be open to the internet.
+#
+# You must give 2 values:
+#   github_repo_url      https://github.com/<user>/<repo>
+#   github_runner_token  GitHub -> your repo -> Settings -> Actions -> Runners -> New self-hosted runner
+#                        (copy the token from the "./config.sh --url ... --token XXXX" line, it is valid for 1 hour)
+#
+#   ansible-playbook site.yml -e github_repo_url=https://github.com/me/shopora -e github_runner_token=XXXX
+- name: Install the GitHub Actions runner
+  hosts: k8s
+  become: true
+  tags: [runner]
+  tasks:
+    - name: The runner is installed only when the repository and the token are given
+      when: github_runner_token is defined and github_repo_url is defined
+      block:
+        - name: Create the user that runs the runner
+          ansible.builtin.user:
+            name: github-runner
+            system: true
+            shell: /bin/bash
+            home: "{{ runner_dir }}"
+            create_home: true
+
+        - name: Find the latest runner version
+          ansible.builtin.uri:
+            url: https://api.github.com/repos/actions/runner/releases/latest
+            return_content: true
+          register: runner_release
+
+        - name: Remember the version number (without the letter v)
+          ansible.builtin.set_fact:
+            runner_version: "{{ runner_release.json.tag_name | regex_replace('^v', '') }}"
+
+        - name: Download and unpack the runner
+          ansible.builtin.unarchive:
+            src: "https://github.com/actions/runner/releases/download/v{{ runner_version }}/actions-runner-linux-x64-{{ runner_version }}.tar.gz"
+            dest: "{{ runner_dir }}"
+            remote_src: true
+            owner: github-runner
+            group: github-runner
+            creates: "{{ runner_dir }}/config.sh"
+
+        - name: Install the libraries the runner needs
+          ansible.builtin.command: ./bin/installdependencies.sh
+          args:
+            chdir: "{{ runner_dir }}"
+          changed_when: false
+
+        - name: Register the runner in GitHub
+          ansible.builtin.command: >-
+            ./config.sh --unattended --replace
+            --url {{ github_repo_url }}
+            --token {{ github_runner_token }}
+            --name shopora-k8s
+            --labels shopora-k8s
+          args:
+            chdir: "{{ runner_dir }}"
+            creates: "{{ runner_dir }}/.runner"
+          become: true
+          become_user: github-runner
+          no_log: true # the command contains the token
+
+        - name: Install the runner as a service
+          ansible.builtin.command: ./svc.sh install github-runner
+          args:
+            chdir: "{{ runner_dir }}"
+            creates: "{{ runner_dir }}/.service"
+
+        - name: Read the name of the service
+          ansible.builtin.slurp:
+            src: "{{ runner_dir }}/.service"
+          register: runner_service
+
+        - name: Start the runner and start it after a reboot
+          ansible.builtin.systemd:
+            name: "{{ runner_service.content | b64decode | trim }}"
+            state: started
+            enabled: true
+
+    - name: Tell how to install the runner later
+      ansible.builtin.debug:
+        msg: >-
+          The GitHub runner was NOT installed (github_repo_url and github_runner_token were not given).
+          Run later:  ansible-playbook site.yml --tags runner -e github_repo_url=https://github.com/USER/REPO -e github_runner_token=TOKEN
+      when: github_runner_token is not defined or github_repo_url is not defined

@@ -1,0 +1,40 @@
+# ConfigMap = settings that are NOT secret (addresses of the other services, options).
+# Every pod receives all of these as environment variables, and reads only what it needs.
+# The real secrets (passwords, keys) are in the Secret "shopora-secrets" (see k8s/secrets.example.env).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shopora-config
+  namespace: shopora
+data:
+  STORE_CURRENCY: "EGP"
+
+  # REST services (inside the cluster we use the Service name as the address)
+  AUTH_SERVICE_URL: "http://authservice:8080"
+  CATALOG_SERVICE_URL: "http://productcatalogservice:8080"
+  SEARCH_SERVICE_URL: "http://searchservice:8080"
+  ORDERS_SERVICE_URL: "http://ordersservice:8080"
+  PAYMENT_SERVICE_URL: "http://paymentservice:8080"
+  PAID_CALLBACK_URL: "http://gateway:8080/internal/payments/paid"
+
+  # gRPC services
+  CART_SERVICE_ADDR: "cartservice:7070"
+  CHECKOUT_SERVICE_ADDR: "checkoutservice:5050"
+  SHIPPING_SERVICE_ADDR: "shippingservice:50051"
+  CURRENCY_SERVICE_ADDR: "currencyservice:7000"
+  RECOMMENDATION_SERVICE_ADDR: "recommendationservice:8080"
+  PRODUCT_CATALOG_SERVICE_ADDR: "productcatalogservice:3550"
+  PAYMENT_SERVICE_ADDR: "paymentservice:50051"
+  EMAIL_SERVICE_ADDR: "emailservice:8080"
+  ORDERS_SERVICE_ADDR: "ordersservice:8080"
+
+  # databases that run inside the cluster
+  REDIS_URL: "redis://redis:6379"
+  REDIS_ADDR: "redis:6379"
+
+  # options
+  PAYMENT_PROVIDER: "mock"        # mock = fake pay page. Use "stripe" for Stripe in test mode
+  STORAGE_DRIVER: "s3"            # product pictures go to the S3 bucket
+  DATABASE_SSL: "true"            # AWS RDS wants an encrypted connection
+  DISABLE_PROFILER: "1"
+  DISABLE_TRACING: "1"

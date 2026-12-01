@@ -1,0 +1,52 @@
+# Settings for the Helm chart "kube-prometheus-stack". It installs:
+#   - Prometheus  (collects the numbers)
+#   - Grafana     (draws the dashboards)
+#   - kube-state-metrics and node-exporter (numbers about pods, deployments and the server)
+# Ansible installs it (ansible/03-monitoring.yml). The values here keep it small enough for one server.
+
+# the Grafana admin password is given on the command line (--set grafana.adminPassword=...), not written here
+
+grafana:
+  service:
+    type: NodePort
+    nodePort: 30300          # Grafana is on http://<server>:30300
+  # Grafana loads every ConfigMap that has the label  grafana_dashboard: "1"
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+prometheus:
+  prometheusSpec:
+    # by default Prometheus only reads the ServiceMonitors and rules made by this Helm release.
+    # "false" means: read all of them, so our files in monitoring/ are used
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 3d             # keep 3 days of numbers (small disk)
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 900Mi
+
+alertmanager:
+  enabled: false             # we only look at alerts in Grafana/Prometheus, no emails
+
+# not needed on k3s, and they use memory
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
